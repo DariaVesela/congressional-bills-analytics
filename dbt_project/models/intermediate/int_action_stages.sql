@@ -17,6 +17,9 @@ staged as (
             WHEN action_type = 'Committee' THEN 'Committee'
             WHEN action_type = 'Calendars' THEN 'Committee'
             WHEN action_type = 'Discharge' THEN 'Floor'
+            -- Passed House (8000) / Senate (17000). GovInfo types these as 'Floor',
+            -- so they must be matched before the general Floor rule
+            WHEN action_code IN ('8000', '17000') THEN 'Passed Chamber'
             WHEN action_type = 'Floor' THEN 'Floor'
             WHEN action_type = 'President' THEN 'Passed Chamber'
             -- Both chambers have passed a version and are reconciling them
@@ -33,6 +36,7 @@ staged as (
             WHEN action_type = 'Committee' THEN 2
             WHEN action_type = 'Calendars' THEN 2
             WHEN action_type = 'Discharge' THEN 3
+            WHEN action_code IN ('8000', '17000') THEN 4
             WHEN action_type = 'Floor' THEN 3
             WHEN action_type = 'President' THEN 4
             WHEN action_type = 'ResolvingDifferences' THEN 4
