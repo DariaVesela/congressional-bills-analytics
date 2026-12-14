@@ -1,4 +1,6 @@
+import io
 import xml.etree.ElementTree as ET
+import zipfile
 from typing import Optional
 
 import duckdb
@@ -17,7 +19,7 @@ class Committee(BaseModel):
 
 class Action(BaseModel):
     date: str
-    text: str
+    text: Optional[str] = None
     type: str
     action_code: Optional[str] = None
     source_system: str
@@ -60,10 +62,11 @@ def parse_committee(item: ET.Element, order: int) -> Committee:
 def parse_action(item: ET.Element) -> Action:
     date_el = item.find("actionDate")
     assert date_el is not None, "no date found"
-    text_el = item.find("text")
-    assert text_el is not None, "no text found"
     type_el = item.find("type")
     assert type_el is not None, "no type found"
+
+    text_el = item.find("text")
+    text = text_el.text if text_el is not None else None
 
     action_code_el = item.find("actionCode")
     action_code = action_code_el.text if action_code_el is not None else None
@@ -85,7 +88,7 @@ def parse_action(item: ET.Element) -> Action:
 
     return Action(
         date=date_el.text,
-        text=text_el.text,
+        text=text,
         type=type_el.text,
         action_code=action_code,
         source_system=source_system_name_el.text,
@@ -152,32 +155,40 @@ def parse_bill(root: ET.Element) -> Bill:
 # ---------- Extraction ----------
 
 
-def fetch_directory_listing(bill_type: str) -> dict:
-    url = f"{BASE_URL}/json/{COLLECTION}/{CONGRESS}/{bill_type}"
-    response = requests.get(url, headers={"Accept": "application/json"}, timeout=30)
+def fetch_bill_archive(bill_type: str) -> zipfile.ZipFile:
+    """Download GovInfo's bulk ZIP, which holds every bill of this type.
+
+    One request per type instead of one per bill: fetching the ~17k XML files
+    individually takes hours.
+    """
+    url = (
+        f"{BASE_URL}/{COLLECTION}/{CONGRESS}/{bill_type}"
+        f"/{COLLECTION}-{CONGRESS}-{bill_type}.zip"
+    )
+    response = requests.get(url, timeout=120)
     response.raise_for_status()
-    return response.json()
+    return zipfile.ZipFile(io.BytesIO(response.content))
 
 
 def extract_all_bills(limit_per_type: Optional[int] = None) -> list[Bill]:
+    """Extract every bill. limit_per_type is for CI/dev samples only."""
     bills, errors = [], []
     for bill_type in BILL_TYPES:
-        listing = fetch_directory_listing(bill_type)
-        xml_files = [f for f in listing["files"] if f["fileExtension"] == "xml"]
-        if limit_per_type:
-            xml_files = xml_files[:limit_per_type]
+        with fetch_bill_archive(bill_type) as archive:
+            xml_names = [n for n in archive.namelist() if n.endswith(".xml")]
+            assert xml_names, f"no XML files in the {bill_type} archive"
+            if limit_per_type:
+                xml_names = xml_names[:limit_per_type]
 
-        for f in xml_files:
-            try:
-                response = requests.get(f["link"], timeout=30)
-                response.raise_for_status()
-                bills.append(parse_bill(ET.fromstring(response.content)))
-            except Exception as e:  # noqa: BLE001 — deliberate: one bad bill logs and continues, per E01-S05
-                errors.append((f["link"], str(e)))
+            for name in xml_names:
+                try:
+                    bills.append(parse_bill(ET.fromstring(archive.read(name))))
+                except Exception as e:  # noqa: BLE001 — deliberate: one bad bill logs and continues, per E01-S05
+                    errors.append((name, str(e)))
 
     print(f"Extracted {len(bills)} bills, {len(errors)} errors")
-    for link, err in errors[:20]:
-        print(f"  FAILED: {link} -> {err}")
+    for name, err in errors[:20]:
+        print(f"  FAILED: {name} -> {err}")
     return bills
 
 
@@ -249,5 +260,5 @@ def load_to_duckdb(bills: list[Bill], db_path: str = "../warehouse.duckdb") -> N
 
 
 if __name__ == "__main__":
-    bills = extract_all_bills(limit_per_type=50)
+    bills = extract_all_bills()
     load_to_duckdb(bills)

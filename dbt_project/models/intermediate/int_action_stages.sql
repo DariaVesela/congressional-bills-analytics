@@ -19,6 +19,12 @@ staged as (
             WHEN action_type = 'Discharge' THEN 'Floor'
             WHEN action_type = 'Floor' THEN 'Floor'
             WHEN action_type = 'President' THEN 'Passed Chamber'
+            -- Both chambers have passed a version and are reconciling them
+            WHEN action_type = 'ResolvingDifferences' THEN 'Passed Chamber'
+            -- GovInfo's 'NotUsed' type; only these two codes mean "resolving differences"
+            WHEN action_type = 'NotUsed' AND action_code IN ('19500', '20500') THEN 'Passed Chamber'
+            -- A vetoed bill passed both chambers but did not become law
+            WHEN action_type = 'Veto' THEN 'Passed Chamber'
             WHEN action_type = 'BecameLaw' THEN 'Became Law'
             ELSE  'Unmapped'
         END AS canonical_stage,
@@ -29,6 +35,9 @@ staged as (
             WHEN action_type = 'Discharge' THEN 3
             WHEN action_type = 'Floor' THEN 3
             WHEN action_type = 'President' THEN 4
+            WHEN action_type = 'ResolvingDifferences' THEN 4
+            WHEN action_type = 'NotUsed' AND action_code IN ('19500', '20500') THEN 4
+            WHEN action_type = 'Veto' THEN 4
             WHEN action_type = 'BecameLaw' THEN 5
             ELSE  null
         END AS stage_order

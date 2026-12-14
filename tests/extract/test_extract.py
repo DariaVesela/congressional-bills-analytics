@@ -3,11 +3,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "extract"))
 
+import io
 import xml.etree.ElementTree as ET
+import zipfile
 
 import pytest
 
-from extract import parse_action, parse_bill
+import extract
+from extract import extract_all_bills, parse_action, parse_bill
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -71,3 +74,33 @@ def test_parse_action_multiple_committees(bill_multiple_committees):
     assert len(action.committees) == 2
     assert action.committees[0].order == 0
     assert action.committees[1].order == 1
+
+
+def test_parse_action_missing_text(bill_missing_action_code):
+    item = bill_missing_action_code.find("bill").find("actions").find("item")
+    item.remove(item.find("text"))
+
+    assert parse_action(item).text is None
+
+
+@pytest.fixture
+def fake_archives(monkeypatch):
+    """Serve 60 bills per type, more than the old 50-bill cap."""
+    xml_content = (FIXTURES_DIR / "bill_zero_cosponsors.xml").read_text()
+
+    def fetch(bill_type):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for i in range(60):
+                archive.writestr(f"BILLSTATUS-119{bill_type}{i}.xml", xml_content)
+        return zipfile.ZipFile(buffer)
+
+    monkeypatch.setattr(extract, "fetch_bill_archive", fetch)
+
+
+def test_extract_all_bills_skips_nothing(fake_archives):
+    assert len(extract_all_bills()) == 120
+
+
+def test_extract_all_bills_respects_sample_limit(fake_archives):
+    assert len(extract_all_bills(limit_per_type=5)) == 10
