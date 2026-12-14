@@ -1,3 +1,5 @@
+import tempfile
+from pathlib import Path
 from typing import Optional
 
 import duckdb
@@ -77,13 +79,21 @@ def _show_table(df: pd.DataFrame, rename: dict, column_config: Optional[dict] = 
     )
 
 
-@st.cache_resource  # download data once, store it
-def get_connection():
+# Rewritten by the daily pipeline after each warehouse upload.
+DATA_VERSION_FILE = Path(__file__).parent.parent / "data_version.txt"
+
+
+# Download once per data version. Streamlit's cache survives the daily trigger
+# commit, so without the version as a key the app keeps serving old data.
+@st.cache_resource(max_entries=1)
+def get_connection(data_version: str):
     response = requests.get(WAREHOUSE_URL, timeout=30)
     response.raise_for_status()
-    with open("warehouse.duckdb", "wb") as f:
-        f.write(response.content)
-    return duckdb.connect("warehouse.duckdb", read_only=True)
+    # New folder each time, so sessions still reading the old file aren't broken.
+    # The file name must stay "warehouse": the dbt views refer to that catalog.
+    path = Path(tempfile.mkdtemp()) / "warehouse.duckdb"
+    path.write_bytes(response.content)
+    return duckdb.connect(str(path), read_only=True)
 
 
 st.set_page_config(
@@ -97,7 +107,7 @@ st.caption(
     "committee, floor action, and passage."
 )
 
-con = get_connection()
+con = get_connection(DATA_VERSION_FILE.read_text().strip())
 
 # --- Sidebar filters ---
 
